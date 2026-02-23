@@ -123,7 +123,7 @@ if st.button("Generate Market Report"):
                     pdf.multi_cell(0, 10, txt=report.encode('latin-1', 'ignore').decode('latin-1'))
                     
                     # Convert PDF to bytes for download_button
-                    pdf_output = pdf.output(dest='S').encode('latin-1')
+                    pdf_output = bytes(pdf.output())
                     st.download_button(
                         label="📥 Download Report as PDF",
                         data=pdf_output,
