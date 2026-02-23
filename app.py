@@ -1,59 +1,134 @@
 import streamlit as st
-import wikipediaapi
-
+import wikipedia
 from fpdf import FPDF
+import google.generativeai as genai
+from openai import OpenAI
+import io
 
+# --- 1. UI & SIDEBAR CONFIGURATION ---
+# This fulfills Q0: Creating the sidebar with model selection and API key input.
 st.set_page_config(page_title="Market Research Assistant", layout="wide")
 
-# Sidebar for configuration
 with st.sidebar:
-    st.title("⚙️ Configuration")
-    llm_choice = st.selectbox("Select LLM", ["Gemini 1.5 Flash"]) # Final version: 1 model
-    api_key = st.text_input("Enter API Key", type="password")
+    st.title("⚙️ Settings")
+    # Dropdown for model provider
+    provider = st.selectbox("Select LLM Provider", ["Gemini", "OpenAI"])
     
-    st.info("The selected LLM will be listed in the final PDF report.")
-
-st.title("📊 Industry Market Research Assistant")
-
-industry = st.text_input("Which industry would you like to research?", placeholder="e.g., Vertical Farming")
-
-if not industry:
-    st.warning("Please enter an industry to begin.")
-    st.stop() # Prevents Step 2 and 3 from running
-
-# wikipedia data retrieval logic
-def get_wiki_data(query):
-    # Specify a user agent as per Wikipedia's policy
-    wiki = wikipediaapi.Wikipedia(user_agent="MarketResearchBot/1.0", language='en')
-    search_results = wiki.page(query) # This is a simplified search logic
+    # Text field for API key (type="password" hides characters)
+    api_key = st.text_input(f"Enter {provider} API Key", type="password")
     
-    # In a real app, you'd use a search loop to get the top 5
-    # For now, let's assume we display 5 links:
-    urls = [f"https://en.wikipedia.org/wiki/{query.replace(' ', '_')}"] # Mockup for logic
-    return urls
+    st.markdown("---")
+    st.info("The final report will state which LLM was used.")
 
-if industry:
-    st.subheader("🔗 Top 5 Wikipedia Sources")
-    urls = get_wiki_data(industry)
-    for url in urls:
-        st.write(f"- {url}")
-
+# --- 2. WIKIPEDIA DATA RETRIEVAL ---
+# This fulfills Q2: Returning the URLs of the five most relevant Wikipedia pages.
+def get_market_data(industry_name):
+    try:
+        # Search for top 5 titles
+        search_results = wikipedia.search(industry_name, results=5)
         
+        urls = []
+        combined_text = ""
+        
+        for title in search_results:
+            try:
+                page = wikipedia.page(title, auto_suggest=False)
+                urls.append(page.url)
+                # We limit the text per page to avoid hitting LLM token limits
+                combined_text += f"\nSource: {page.title}\n{page.summary}\n"
+            except:
+                continue
+                
+        return urls, combined_text
+    except Exception as e:
+        return [], str(e)
 
-def create_pdf(text, model_name):
-    pdf = FPDF()
-    pdf.add_page()
-    pdf.set_font("Arial", size=12)
-    pdf.cell(200, 10, txt=f"Market Report: {industry}", ln=True, align='C')
-    pdf.set_font("Arial", size=10)
-    pdf.cell(200, 10, txt=f"LLM Used: {model_name}", ln=True, align='R')
-    pdf.ln(10)
-    pdf.multi_cell(0, 10, txt=text)
-    return pdf.output()
+# --- 3. REPORT GENERATION ENGINE ---
+# This fulfills Q3: Generating a report < 500 words based on Wiki data.
+def generate_report(context, model_provider, user_key):
+    prompt = f"""
+    You are a professional Business Analyst. 
+    Write a market research report based ONLY on the following Wikipedia data:
+    
+    {context}
+    
+    The report must be less than 500 words and follow a professional structure 
+    (Executive Summary, Industry Trends, Challenges).
+    """
+    
+    if model_provider == "Gemini":
+        genai.configure(api_key=user_key)
+        model = genai.GenerativeModel('gemini-1.5-flash')
+        response = model.generate_content(prompt)
+        return response.text
+    else:
+        client = OpenAI(api_key=user_key)
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "system", "content": "You are a business analyst."},
+                      {"role": "user", "content": prompt}]
+        )
+        return response.choices[0].message.content
 
-if st.button("Generate Report"):
-    # 1. Fetch text from Wiki
-    # 2. Call LLM (using api_key from sidebar)
-    # 3. Display report
-    # 4. Provide download button for PDF
-    pass
+# --- 4. MAIN APPLICATION INTERFACE ---
+st.title("📊 Market Research Assistant")
+st.write("Retrieve industry insights and generate professional reports instantly.")
+
+# Q1: Industry input and validation
+industry = st.text_input("Enter the Industry you want to research:", placeholder="e.g., Electric Vehicles")
+
+if st.button("Generate Market Report"):
+    # Step 1: Check if industry is provided
+    if not industry:
+        st.error("Please provide an industry name.")
+    elif not api_key:
+        st.warning(f"Please enter your {provider} API key in the sidebar.")
+    else:
+        with st.spinner("Fetching Wikipedia data..."):
+            # Step 2: Retrieve 5 most relevant URLs
+            urls, context_text = get_market_data(industry)
+            
+            if urls:
+                st.success(f"Found {len(urls)} relevant sources.")
+                st.subheader("🔗 Research Sources")
+                for url in urls:
+                    st.write(f"- {url}")
+                
+                # Step 3: Generate the Report
+                with st.spinner("Analyzing data and writing report..."):
+                    report = generate_report(context_text, provider, api_key)
+                    
+                    st.markdown("---")
+                    st.subheader("📝 Final Industry Report")
+                    st.markdown(report)
+                    
+                    # Word count validation
+                    word_count = len(report.split())
+                    st.caption(f"Word count: {word_count} words | Model used: {provider}")
+
+                    # --- 5. PDF GENERATION & DOWNLOAD ---
+                    # Fulfills requirement: state the LLM in the PDF.
+                    pdf = FPDF()
+                    pdf.add_page()
+                    pdf.set_font("Arial", 'B', 16)
+                    pdf.cell(200, 10, txt="Market Research Report", ln=True, align='C')
+                    
+                    pdf.set_font("Arial", size=10)
+                    pdf.cell(200, 10, txt=f"Industry: {industry}", ln=True)
+                    pdf.cell(200, 10, txt=f"LLM Used: {provider}", ln=True)
+                    pdf.ln(10)
+                    
+                    pdf.set_font("Arial", size=12)
+                    # multi_cell handles text wrapping for the report
+                    pdf.multi_cell(0, 10, txt=report.encode('latin-1', 'ignore').decode('latin-1'))
+                    
+                    # Convert PDF to bytes for download_button
+                    pdf_output = pdf.output(dest='S').encode('latin-1')
+                    st.download_button(
+                        label="📥 Download Report as PDF",
+                        data=pdf_output,
+                        file_name=f"{industry}_Market_Report.pdf",
+                        mime="application/pdf"
+                    )
+            else:
+                st.error("Could not find enough Wikipedia data for this industry.")
