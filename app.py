@@ -16,22 +16,44 @@ with st.sidebar:
     st.info("The final report will state which LLM was used.")
 
 # --- 2. VALIDATION FUNCTION ---
-def is_valid_industry(industry_name, user_key):
-    """Uses OpenAI to verify if the input is an industry. Surfaces errors if API fails."""
-    prompt = f"Is '{industry_name}' a valid industry, market, or business sector? Reply with exactly one word: YES or NO."
+def validate_and_suggest_industry(industry_name, user_key):
+    """Uses OpenAI to verify the industry. If invalid/typo, returns suggestions."""
+    prompt = f"""
+    Analyze the input: '{industry_name}'.
+    Is this a valid industry, market, or business sector?
+    
+    Rules:
+    1. If it is valid, reply EXACTLY with: YES
+    2. If it is a typo or an invalid industry, reply EXACTLY with: NO| followed by 3 similar or related valid industries separated by commas.
+    3. If the input is complete gibberish, reply EXACTLY with: NO|Technology, Healthcare, Finance
+    
+    Examples:
+    Input: 'artifical inteligence' -> NO|Artificial Intelligence, Software, Information Technology
+    Input: 'Electric Vehicles' -> YES
+    Input: 'helo' -> NO|Healthcare, Hospitality, Telecommunications
+    """
     
     try:
         client = OpenAI(api_key=user_key)
         response = client.chat.completions.create(
             model="gpt-4o-mini",
-            messages=[{"role": "user", "content": prompt}]
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.3 # Lower temperature keeps the output strictly formatted
         )
-        answer = response.choices[0].message.content.strip().upper()
-        return "YES" in answer
+        answer = response.choices[0].message.content.strip()
+        
+        if answer.startswith("YES"):
+            return True, None
+        elif answer.startswith("NO|"):
+            # Split the string at the '|' to extract the suggestions
+            suggestions = answer.split("|")[1]
+            return False, suggestions
+        else:
+            return False, "Technology, Finance, Healthcare" # Fallback
+            
     except Exception as e:
-        # If API key is bad or missing, this displays the exact error on screen
         st.error(f"Validation API Error: {str(e)}")
-        return False 
+        return False, None
 
 # --- 3. WIKIPEDIA DATA RETRIEVAL ---
 def get_market_data(industry_name):
@@ -90,10 +112,14 @@ if st.button("Generate Market Report"):
         st.warning(f"Please enter your {provider} API key in the sidebar.")
     else:
         with st.spinner("Validating industry with AI..."):
-            valid = is_valid_industry(industry, api_key)
+            # Use the new function that returns two variables
+            is_valid, suggestions = validate_and_suggest_industry(industry, api_key)
             
-        if not valid:
-            st.error("Not an industry")
+        if not is_valid:
+            # Display the rejection and the smart suggestions
+            st.error(f"'{industry}' is not recognized as a valid industry or contains a typo.")
+            if suggestions:
+                st.info(f"💡 **Did you mean one of these?** {suggestions}")
         else:
             with st.spinner("Fetching Wikipedia data..."):
                 urls, context_text = get_market_data(industry)
@@ -107,7 +133,6 @@ if st.button("Generate Market Report"):
                 with st.spinner("Analyzing data and writing report..."):
                     report = generate_report(context_text, api_key)
                 
-                # Only proceed to PDF if the report generated successfully
                 if report:
                     st.markdown("---")
                     st.subheader("📝 Final Industry Report")
