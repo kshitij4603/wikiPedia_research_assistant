@@ -1,7 +1,6 @@
 import streamlit as st
 import wikipedia
 from fpdf import FPDF
-import google.generativeai as genai
 from openai import OpenAI
 
 # --- 1. UI & SIDEBAR CONFIGURATION ---
@@ -9,34 +8,28 @@ st.set_page_config(page_title="Market Research Assistant", layout="wide")
 
 with st.sidebar:
     st.title("⚙️ Settings")
-    provider = st.selectbox("Select LLM Provider", ["Gemini", "OpenAI"])
+    # Fulfills Q0: Dropdown with only one LLM for the final version
+    provider = st.selectbox("Select LLM Provider", ["OpenAI"])
     api_key = st.text_input(f"Enter {provider} API Key", type="password")
     
     st.markdown("---")
     st.info("The final report will state which LLM was used.")
 
 # --- 2. VALIDATION FUNCTION ---
-def is_valid_industry(industry_name, model_provider, user_key):
-    """Uses the LLM to verify if the input is an industry. Surfaces errors if API fails."""
+def is_valid_industry(industry_name, user_key):
+    """Uses OpenAI to verify if the input is an industry. Surfaces errors if API fails."""
     prompt = f"Is '{industry_name}' a valid industry, market, or business sector? Reply with exactly one word: YES or NO."
     
     try:
-        if model_provider == "Gemini":
-            genai.configure(api_key=user_key)
-            model = genai.GenerativeModel('gemini-1.5-flash')
-            response = model.generate_content(prompt)
-            answer = response.text.strip().upper()
-        else:
-            client = OpenAI(api_key=user_key)
-            response = client.chat.completions.create(
-                model="gpt-4o-mini",
-                messages=[{"role": "user", "content": prompt}]
-            )
-            answer = response.choices[0].message.content.strip().upper()
-            
+        client = OpenAI(api_key=user_key)
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": prompt}]
+        )
+        answer = response.choices[0].message.content.strip().upper()
         return "YES" in answer
     except Exception as e:
-        # If API key is bad, this will display the exact error on screen
+        # If API key is bad or missing, this displays the exact error on screen
         st.error(f"Validation API Error: {str(e)}")
         return False 
 
@@ -61,7 +54,7 @@ def get_market_data(industry_name):
         return [], ""
 
 # --- 4. REPORT GENERATION ENGINE ---
-def generate_report(context, model_provider, user_key):
+def generate_report(context, user_key):
     prompt = f"""
     You are a professional Business Analyst. 
     Write a market research report based ONLY on the following Wikipedia data:
@@ -73,19 +66,13 @@ def generate_report(context, model_provider, user_key):
     """
     
     try:
-        if model_provider == "Gemini":
-            genai.configure(api_key=user_key)
-            model = genai.GenerativeModel('gemini-1.5-flash')
-            response = model.generate_content(prompt)
-            return response.text
-        else:
-            client = OpenAI(api_key=user_key)
-            response = client.chat.completions.create(
-                model="gpt-4o-mini",
-                messages=[{"role": "system", "content": "You are a business analyst."},
-                          {"role": "user", "content": prompt}]
-            )
-            return response.choices[0].message.content
+        client = OpenAI(api_key=user_key)
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "system", "content": "You are a business analyst."},
+                      {"role": "user", "content": prompt}]
+        )
+        return response.choices[0].message.content
     except Exception as e:
         st.error(f"Report Generation API Error: {str(e)}")
         return None
@@ -103,7 +90,7 @@ if st.button("Generate Market Report"):
         st.warning(f"Please enter your {provider} API key in the sidebar.")
     else:
         with st.spinner("Validating industry with AI..."):
-            valid = is_valid_industry(industry, provider, api_key)
+            valid = is_valid_industry(industry, api_key)
             
         if not valid:
             st.error("Not an industry")
@@ -118,7 +105,7 @@ if st.button("Generate Market Report"):
                     st.write(f"- {url}")
                 
                 with st.spinner("Analyzing data and writing report..."):
-                    report = generate_report(context_text, provider, api_key)
+                    report = generate_report(context_text, api_key)
                 
                 # Only proceed to PDF if the report generated successfully
                 if report:
@@ -138,7 +125,7 @@ if st.button("Generate Market Report"):
                         
                         pdf.set_font("Arial", size=10)
                         pdf.cell(200, 10, txt=f"Industry: {industry}", ln=True)
-                        pdf.cell(200, 10, txt=f"LLM Used: {provider}", ln=True)
+                        pdf.cell(200, 10, txt=f"LLM Used: OpenAI (gpt-4o-mini)", ln=True)
                         pdf.ln(10)
                         
                         pdf.set_font("Arial", size=12)
